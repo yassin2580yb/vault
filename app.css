@@ -168,6 +168,7 @@ select.field{-webkit-appearance:none;appearance:none;background-image:url("data:
 input[type=date].field{min-height:49px}
 .acc{display:flex;align-items:center;gap:10px;padding:13px 2px;border-bottom:1px solid var(--line2)}
 .acc .who{flex:1;min-width:0}
+.acc .pf{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600;margin-bottom:4px}
 .acc .em{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acc .pw{font-size:12.5px;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-variant-numeric:tabular-nums;letter-spacing:.06em}

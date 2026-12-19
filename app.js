@@ -456,7 +456,8 @@ function openSite(id) {
   const accounts = s.accounts || [];
   const accHtml = accounts.length
     ? accounts.map((a) => `<div class="acc">
-        <div class="who">
+        <div class="who" data-act="editAccount" data-id="${esc(s.id)}" data-aid="${esc(a.id)}">
+          ${a.platform ? `<div class="pf">${esc(a.platform)}</div>` : ''}
           <div class="em">${esc(a.email || 'No email saved')}</div>
           <div class="pw" data-pw="${esc(a.id)}">${'••••••••••••'}</div>
         </div>
@@ -508,6 +509,7 @@ function formAccount(siteId, accId) {
   openSheet(`
     <div class="head"><h3>${a ? 'Edit account' : 'Add account'}</h3><div class="sub">${esc(s.name)}</div></div>
     <form id="accForm" class="form">
+      <label class="f"><span>Platform</span><input class="field" name="platform" value="${esc(a ? (a.platform || '') : '')}" placeholder="GitHub, Supabase, Vercel" autocapitalize="words"></label>
       <label class="f"><span>Email</span><input class="field" name="email" value="${esc(a ? a.email : '')}" placeholder="name@email.com" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label class="f"><span>Password</span><input class="field" name="password" value="${esc(a ? a.password : '')}" placeholder="Password" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <div class="hintline">Stored encrypted on this phone only. It is never uploaded.</div>
@@ -519,12 +521,13 @@ function formAccount(siteId, accId) {
     setTimeout(() => { try { f.password.focus(); } catch (e) {} }, 300);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const platform = f.platform.value.trim();
       const email = f.email.value.trim();
       const password = f.password.value;
       if (!email && !password) { toast('Add an email or a password'); return; }
       s.accounts = s.accounts || [];
-      if (a) { a.email = email; a.password = password; }
-      else s.accounts.push({ id: uid(), email, password, createdAt: Date.now() });
+      if (a) { a.platform = platform; a.email = email; a.password = password; }
+      else s.accounts.push({ id: uid(), platform, email, password, createdAt: Date.now() });
       await persist(); await render(); closeSheet();
       toast(a ? 'Saved' : 'Account added');
       setTimeout(() => openSite(siteId), 280);
@@ -652,7 +655,7 @@ function sheetChangePass() {
 function searchResults(term) {
   if (!term) return `<div class="hintline">Type a site, an email, a client, or part of a name.</div>`;
   const t = term.toLowerCase();
-  const sites = DATA.sites.filter((s) => (s.name || '').toLowerCase().includes(t) || (s.url || '').toLowerCase().includes(t) || (s.accounts || []).some((a) => (a.email || '').toLowerCase().includes(t)));
+  const sites = DATA.sites.filter((s) => (s.name || '').toLowerCase().includes(t) || (s.url || '').toLowerCase().includes(t) || (s.accounts || []).some((a) => (a.email || '').toLowerCase().includes(t) || (a.platform || '').toLowerCase().includes(t)));
   const pays = DATA.payments.filter((p) => (p.title || '').toLowerCase().includes(t) || (p.client || '').toLowerCase().includes(t));
   let html = '';
   html += sites.map((s) => `<button class="sres" data-act="openSite" data-id="${esc(s.id)}"><span class="k">Site</span><div class="meta"><div class="name" style="font-size:14.5px">${esc(s.name)}</div><div class="line2" style="font-size:12px;color:var(--muted)">${esc(hostOf(s.url))}</div></div></button>`).join('');
@@ -689,22 +692,33 @@ function scheduleSync() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => { syncNow().catch(() => {}); }, 1500);
 }
-async function syncNow() {
+let syncInFlight = null;
+function syncNow() {
+  if (syncInFlight) return syncInFlight;
+  syncInFlight = doSync().finally(() => { syncInFlight = null; });
+  return syncInFlight;
+}
+async function doSync() {
   const token = DATA && DATA.sync && DATA.sync.token;
   if (!token) return false;
+  const api = 'https://api.github.com/repos/' + GH.owner + '/' + GH.data + '/contents/sync.json';
+  const body = { message: 'library: sync reminders', content: b64(enc.encode(JSON.stringify(syncPayload(), null, 1))), branch: GH.branch };
   try {
-    const api = 'https://api.github.com/repos/' + GH.owner + '/' + GH.data + '/contents/sync.json';
-    let sha = null;
-    const g = await fetch(api + '?ref=' + GH.branch, { headers: ghHeaders(token), cache: 'no-store' });
-    if (g.ok) { const j = await g.json(); sha = j.sha; }
-    else if (g.status !== 404) throw new Error('read ' + g.status);
-    const body = { message: 'library: sync reminders', content: b64(enc.encode(JSON.stringify(syncPayload(), null, 1))), branch: GH.branch };
-    if (sha) body.sha = sha;
-    const r = await fetch(api, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders(token)), body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('write ' + r.status);
-    SYNC.status = 'ok'; SYNC.at = Date.now(); SYNC.msg = '';
-    if (TAB === 'settings') render();
-    return true;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let sha = null;
+      const g = await fetch(api + '?ref=' + GH.branch, { headers: ghHeaders(token), cache: 'no-store' });
+      if (g.ok) { const j = await g.json(); sha = j.sha; }
+      else if (g.status !== 404) throw new Error('read ' + g.status);
+      const req = Object.assign({}, body);
+      if (sha) req.sha = sha;
+      const r = await fetch(api, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders(token)), body: JSON.stringify(req) });
+      if (r.status === 409 || r.status === 422) { await new Promise((res) => setTimeout(res, 400)); continue; }
+      if (!r.ok) throw new Error('write ' + r.status);
+      SYNC.status = 'ok'; SYNC.at = Date.now(); SYNC.msg = '';
+      if (TAB === 'settings') render();
+      return true;
+    }
+    throw new Error('write 409');
   } catch (err) {
     SYNC.status = 'error'; SYNC.msg = String((err && err.message) || err);
     if (TAB === 'settings') render();
